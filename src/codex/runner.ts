@@ -10,13 +10,15 @@ import {
   type CodexRuntimeInfo
 } from "./app-server-runner.js";
 import { CodexExecRunner, resolveCodexCommand, type CodexRunResult } from "./exec-runner.js";
+import { AgyRunner } from "./agy-runner.js";
 import type { CodexApprovalPolicy, CodexExecSandbox } from "./sandbox.js";
 
-export type CodexBackend = "auto" | "app-server" | "exec";
+export type CodexBackend = "auto" | "app-server" | "exec" | "agy";
 
 export type HybridCodexRunnerOptions = {
   backend: CodexBackend;
   codexBin?: string;
+  agyBin?: string;
   execSandbox?: CodexExecSandbox;
   approvalPolicy?: CodexApprovalPolicy;
   timeoutMs?: number;
@@ -32,6 +34,7 @@ export class HybridCodexRunner {
   private closed = false;
   private readonly exec: CodexExecRunner;
   private readonly isolatedExec: CodexExecRunner;
+  private readonly agy: AgyRunner;
 
   constructor(private readonly options: HybridCodexRunnerOptions) {
     this.appServer = this.createAppServerRunner();
@@ -47,9 +50,20 @@ export class HybridCodexRunner {
       sandbox: "read-only",
       timeoutMs: 45_000
     });
+    this.agy = new AgyRunner({
+      // When the operator points the bridge at a custom CLI path (config `codexBin`),
+      // that binary is also the agy executable.
+      agyBin: options.agyBin
+        ?? (options.codexBin && options.codexBin !== "codex" ? options.codexBin : undefined),
+      timeoutMs: options.timeoutMs,
+      skipPermissions: options.execSandbox === "danger-full-access"
+    });
   }
 
   async run(input: CodexRunnerInput): Promise<CodexRunResult> {
+    if (this.options.backend === "agy") {
+      return this.agy.run(input);
+    }
     const requiresAppServerForStreaming = Boolean(input.onDelta || input.onProgress);
     if (this.options.backend === "exec" && !requiresAppServerForStreaming) {
       return this.exec.run(input);
@@ -79,10 +93,15 @@ export class HybridCodexRunner {
   }
 
   runIsolated(input: Omit<CodexRunnerInput, "threadId">): Promise<CodexRunResult> {
+    if (this.options.backend === "agy") return this.agy.runIsolated(input);
     return this.isolatedExec.runIsolated(input);
   }
 
   async stop(threadId?: string): Promise<void> {
+    if (this.options.backend === "agy") {
+      this.agy.stop();
+      return;
+    }
     await Promise.all([
       this.appServer.stop(threadId),
       this.exec.stop(threadId),
@@ -91,22 +110,27 @@ export class HybridCodexRunner {
   }
 
   async getHistory(threadId: string): Promise<CodexHistoryMessage[]> {
+    if (this.options.backend === "agy") return this.agy.getHistory();
     return this.withAppServer((runner) => runner.getHistory(threadId));
   }
 
   async getRuntimeInfo(cwd: string, threadId?: string): Promise<CodexRuntimeInfo> {
+    if (this.options.backend === "agy") return this.agy.getRuntimeInfo();
     return this.withAppServer((runner) => runner.getRuntimeInfo(cwd, threadId));
   }
 
   async listSkills(cwds: string[]): Promise<CodexSkillsList> {
+    if (this.options.backend === "agy") return this.agy.listSkills();
     return this.withAppServer((runner) => runner.listSkills(cwds));
   }
 
   async setSkillEnabled(path: string, enabled: boolean): Promise<void> {
+    if (this.options.backend === "agy") return this.agy.setSkillEnabled();
     return this.withAppServer((runner) => runner.setSkillEnabled(path, enabled));
   }
 
   async listModels(): Promise<CodexModelOption[]> {
+    if (this.options.backend === "agy") return this.agy.listModels();
     return this.withAppServer((runner) => runner.listModels());
   }
 
@@ -116,6 +140,7 @@ export class HybridCodexRunner {
     this.appServer.close();
     this.exec.close();
     this.isolatedExec.close();
+    this.agy.close();
   }
 
   private async withAppServer<T>(operation: (runner: AppServerCodexRunner) => Promise<T>): Promise<T> {

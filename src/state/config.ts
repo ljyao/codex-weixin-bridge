@@ -14,7 +14,7 @@ export type CodexWeixinConfig = {
   allowedWorkspaces: string[];
   codexBin: string;
   codexTimeoutMs: number;
-  codexBackend: "auto" | "app-server" | "exec";
+  codexBackend: "auto" | "app-server" | "exec" | "agy";
   codexExecSandbox?: CodexExecSandbox;
   codexApprovalPolicy?: CodexApprovalPolicy;
   model?: string;
